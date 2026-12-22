@@ -18,7 +18,7 @@
 <div align="center">
   <img src="https://img.shields.io/badge/ENM-0.4.0-2F80ED?style=flat-square" alt="ENM 0.4.0">
   <img src="https://img.shields.io/badge/Python-%E2%89%A53.9-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
+  <img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=flat-square" alt="MIT License">
 </div>
 
 ---
