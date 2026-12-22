@@ -171,20 +171,33 @@ function Get-GitHubPackage {
     }
     try {
         $releases = @(Invoke-WithClover "Checking GitHub Releases" {
-            param($Uri, $Headers)
+            param($Uri, $Headers, $Tag)
             $ErrorActionPreference = "Stop"
             try {
                 $response = Invoke-RestMethod -Uri $Uri -Headers $Headers -TimeoutSec 30
             } catch {
                 $status = [int]$_.Exception.Response.StatusCode
                 if ($status -eq 404) { throw "Release not found at $Uri" }
-                if ($status -in 403, 429) { throw "GitHub denied access or rate-limited the request (HTTP $status). Retry later or use -Source Local." }
-                throw
+                if ($status -notin 403, 429) { throw }
+                # Public release pages and the Atom feed do not use the REST quota.
+                $base = "https://github.com/MRoldL001/ENM/releases"
+                $webHeaders = @{ "User-Agent" = "enm-installer" }
+                if ($Tag) {
+                    $null = Invoke-WebRequest -UseBasicParsing -Uri "$base/tag/$Tag" -Headers $webHeaders -TimeoutSec 30
+                    return [pscustomobject]@{ tag_name = $Tag }
+                }
+                $feed = Invoke-RestMethod -Uri "$base.atom" -Headers $webHeaders -TimeoutSec 30
+                foreach ($entry in $feed) {
+                    if ($entry.id -match '/(v?\d+\.\d+\.\d+)$') {
+                        [pscustomobject]@{ tag_name = $Matches[1] }
+                    }
+                }
+                return
             }
             foreach ($release in @($response)) {
                 Write-Output $release
             }
-        } @($uri, $headers))
+        } @($uri, $headers, $wantedTag))
     } catch {
         throw "Could not read ENM Releases: $($_.Exception.Message)"
     }
@@ -204,9 +217,7 @@ function Get-GitHubPackage {
     if (-not $versionMatch.Success) {
         throw "Release tag '$($release.tag_name)' is not a supported ENM version."
     }
-    if ("$($release.zipball_url)" -notmatch '^https://api\.github\.com/repos/MRoldL001/ENM/zipball/') {
-        throw "Release $($release.tag_name) has an unexpected source archive URL."
-    }
+    $archiveUri = "https://codeload.github.com/MRoldL001/ENM/zip/refs/tags/$($release.tag_name)"
     $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("enm-install-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $temporaryRoot | Out-Null
     $archive = Join-Path $temporaryRoot "source.zip"
@@ -216,7 +227,7 @@ function Get-GitHubPackage {
             param($Uri, $Destination, $Headers)
             $ErrorActionPreference = "Stop"
             Invoke-WebRequest -UseBasicParsing -Uri $Uri -Headers $Headers -OutFile $Destination -TimeoutSec 180
-        } @($release.zipball_url, $archive, $headers)
+        } @($archiveUri, $archive, @{ "User-Agent" = "enm-installer" })
         Invoke-WithClover "Extracting ENM source" {
             param($Archive, $Destination)
             $ErrorActionPreference = "Stop"
