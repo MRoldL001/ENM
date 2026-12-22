@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import tarfile
 import zipfile
@@ -21,8 +20,7 @@ def _within(path: Path, root: Path) -> bool:
         return False
 
 
-def _binary_candidates(root: Path, target: str) -> list[Path]:
-    build = root / "build/default"
+def _binary_candidates(build: Path, target: str) -> list[Path]:
     names = [f"{target}.exe", target]
     candidates: list[Path] = []
     for name in names:
@@ -34,13 +32,13 @@ def _binary_candidates(root: Path, target: str) -> list[Path]:
     ]
 
 
-def _find_binary(root: Path, target: str, explicit: Path | None = None) -> Path:
+def _find_binary(build: Path, target: str, explicit: Path | None = None) -> Path:
     if explicit:
         result = explicit.resolve()
         if not result.is_file():
             raise ReleaseError(f"application binary does not exist: {result}")
         return result
-    candidates = _binary_candidates(root, target)
+    candidates = _binary_candidates(build, target)
     if not candidates:
         raise ReleaseError(f"could not find built target '{target}'; run 'enm build' first")
     candidates.sort(key=lambda item: ("Release" not in item.parts, len(item.parts)))
@@ -53,25 +51,28 @@ def deploy(
     destination: Path | None = None,
     binary: Path | None = None,
     force: bool = False,
+    staging_root: Path | None = None,
 ) -> Path:
     manifest = load_manifest(root)
     sdk = project_sdk(root, store)
     target = manifest["target"]
-    binary_path = _find_binary(root, target, binary)
+    binary_path = _find_binary(root / manifest.get("build_dir", "build/default"), target, binary)
     platform_name = normalize_platform()
     arch = normalize_arch()
-    destination = destination or root / "dist" / f"{target}-{sdk.version}-{platform_name}-{arch}"
+    destination = destination or (staging_root or root / "dist") / f"{target}-{sdk.version}-{platform_name}-{arch}"
     destination = destination.resolve()
     dist_root = (root / "dist").resolve()
-    if not _within(destination, dist_root):
+    if dist_root.parent != root.resolve() or destination == dist_root or not _within(destination, dist_root):
         raise ReleaseError(f"deployment destination must stay under {dist_root}")
+    if _within(binary_path, destination):
+        raise ReleaseError("deployment would overwrite the input binary")
     if destination.exists():
         if not force:
             raise ReleaseError(f"deployment destination already exists: {destination}; use --force")
         shutil.rmtree(destination)
     destination.mkdir(parents=True)
     shutil.copy2(binary_path, destination / binary_path.name)
-    for pattern in ("*.dll", "*.so", "*.dylib"):
+    for pattern in ("*.dll", "*.so", "*.so.*", "*.dylib"):
         for library in binary_path.parent.glob(pattern):
             shutil.copy2(library, destination / library.name)
     assets = binary_path.parent / "assets"
@@ -84,9 +85,13 @@ def deploy(
     for license_file in sdk.path.glob("LICENSE*"):
         licenses.mkdir(exist_ok=True)
         shutil.copy2(license_file, licenses / f"eui-neo-{license_file.name}")
+    notices = sdk.path / "share/eui-neo/licenses"
+    if notices.is_dir():
+        shutil.copytree(notices, licenses / "eui-neo")
     metadata = {
         "schema": 1,
         "application": manifest["name"],
+        "version": manifest["version"],
         "target": target,
         "eui_version": sdk.version,
         "platform": platform_name,
@@ -100,9 +105,9 @@ def deploy(
     return destination
 
 
-def package_stage(stage: Path, format_name: str) -> tuple[Path, Path]:
+def package_stage(stage: Path, format_name: str, dist: Path | None = None) -> tuple[Path, Path]:
     stage = stage.resolve()
-    dist = stage.parent
+    dist = dist or stage.parent
     if format_name == "zip":
         archive = dist / f"{stage.name}.zip"
     elif format_name == "tar.gz":
@@ -129,11 +134,3 @@ def package_stage(stage: Path, format_name: str) -> tuple[Path, Path]:
     sidecar = archive.with_name(archive.name + ".sha256")
     sidecar.write_text(f"{digest.hexdigest()}  {archive.name}\n", encoding="ascii")
     return archive, sidecar
-
-
-def remove_packaged_stage(stage: Path, dist_root: Path) -> None:
-    stage = stage.resolve()
-    dist_root = dist_root.resolve()
-    if not stage.is_dir() or stage.parent != dist_root or stage == dist_root:
-        raise ReleaseError(f"refusing to remove invalid package staging directory: {stage}")
-    shutil.rmtree(stage)

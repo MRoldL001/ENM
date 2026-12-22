@@ -4,16 +4,21 @@ import argparse
 import contextlib
 import json
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 from . import __version__
 from .doctor import Check, checks_as_dict, fix_missing_dependencies, run_doctor
-from .github import ReleaseClient, ReleaseError, normalize_arch, normalize_platform, normalize_tag
-from .package import deploy, package_stage, remove_packaged_stage
+from .github import (
+    ReleaseClient, ReleaseError, normalize_arch, normalize_platform, normalize_tag,
+    pinned_sdk_release, validate_sdk_source,
+)
+from .package import deploy, package_stage
 from .project import (
     build,
+    check_sdk_digest,
     configure,
     create_project,
     find_project,
@@ -34,6 +39,8 @@ def _store(args: argparse.Namespace) -> StateStore:
 
 def _release_version(args: argparse.Namespace, store: StateStore) -> str:
     if getattr(args, "version", None):
+        if args.version == "latest":
+            return ReleaseClient().get_release("latest").tag
         return normalize_tag(args.version)
     try:
         return store.active().version
@@ -104,11 +111,8 @@ def cmd_doctor_fix(args: argparse.Namespace) -> int:
         project_root=Path(args.project) if getattr(args, "project", None) else None,
         deep=args.deep,
     )
-    if json_output:
-        with contextlib.redirect_stdout(sys.stderr):
-            checks = fix_missing_dependencies(checks, yes=args.yes, force=args.force)
-    else:
-        checks = fix_missing_dependencies(checks, yes=args.yes, force=args.force)
+    with contextlib.redirect_stdout(sys.stderr) if json_output else contextlib.nullcontext():
+        checks = fix_missing_dependencies(checks, yes=args.yes, force=args.force, sdk_home=args.home)
     fixed_names = {check.name for check in checks if check.status == "fixed"}
     # Re-run doctor to verify fixes if anything was marked fixed.
     if fixed_names:
@@ -135,7 +139,7 @@ def cmd_about(args: argparse.Namespace) -> int:
     )
     print(color(banner, CYAN))
     print()
-    print(color(f"ENM v{__version__} · maintained by MRoldL001 · MIT License", CYAN))
+    print(color(f"ENM v{__version__} · maintained by MRoldL001 · MITNC-1.0", CYAN))
     print()
 
     done = threading.Event()
@@ -241,6 +245,9 @@ def cmd_sdk_installed(args: argparse.Namespace) -> int:
             "version": version,
             "active": version == active,
             "path": details[key]["path"],
+            "platform": key,
+            "source": details[key].get("source", "github"),
+            "sha256": details[key]["sha256"],
         }
         for version, details in sorted(state["installed"].items(), reverse=True)
         if key in details
@@ -260,16 +267,43 @@ def cmd_sdk_install(args: argparse.Namespace) -> int:
     store = _store(args)
     platform_name = normalize_platform()
     arch = normalize_arch()
+    version = args.version or "latest"
+    eui = {}
+    if args.project:
+        if args.version:
+            raise ReleaseError("choose either VERSION or --project")
+        eui = load_manifest(_project(args))["eui"]
+        version = eui["version"]
+    source = args.source if args.source is not None else eui.get("source", "github")
+    validate_sdk_source(source)
+    pin = eui.get("sha256", {}).get(f"{platform_name}-{arch}")
+    if args.allow_unverified and (source != "github" or pin):
+        raise ReleaseError("--allow-unverified cannot be used with mirrors or a project SHA-256 pin")
+    if args.project and not args.force:
+        try:
+            existing = store.get_installed(version, platform_name, arch)
+        except ReleaseError:
+            pass
+        else:
+            check_sdk_digest(eui, existing)
+            print(f"already installed {version} at {existing.path}")
+            return 0
     with Spinner("Downloading and installing EUI-NEO SDK"):
-        release = ReleaseClient().get_release(
-            args.version, include_prerelease=args.include_prerelease
-        )
+        if pin:
+            release = pinned_sdk_release(version, platform_name, arch, pin)
+            if release.prerelease and not args.include_prerelease:
+                raise ReleaseError(f"{version} is a prerelease; pass --include-prerelease to use it")
+        else:
+            release = ReleaseClient().get_release(
+                version, include_prerelease=args.include_prerelease
+            )
         installed = store.install(
             release,
             platform_name,
             arch,
             force=args.force,
             allow_unverified=args.allow_unverified,
+            source=source,
         )
     active = store.active(platform_name, arch)
     if active.version == installed.version:
@@ -309,8 +343,8 @@ def cmd_sdk_uninstall(args: argparse.Namespace) -> int:
 def cmd_init(args: argparse.Namespace) -> int:
     if args.ci and not args.install_spec:
         raise ReleaseError("--ci github requires --install-spec with a real ENM source")
-    if args.install_spec and not args.ci:
-        raise ReleaseError("--install-spec is only valid together with --ci github")
+    if (args.install_spec or args.platform != "host") and not args.ci:
+        raise ReleaseError("--install-spec and --platform require --ci github")
     store = _store(args)
     version = _release_version(args, store)
     try:
@@ -324,11 +358,11 @@ def cmd_init(args: argparse.Namespace) -> int:
             "'enm sdk use VERSION', or pass 'enm init --version VERSION'."
         )
     destination = Path(args.path or args.name)
-    result = create_project(destination, args.name, version, force=args.force)
+    result = create_project(destination, args.name, version, force=args.force, sdk_source=args.sdk_source)
     print(f"created {result}")
     print(f"pinned EUI-NEO release: {version}")
     if args.ci:
-        path = generate_ci(result, version, install_spec=args.install_spec)
+        path = generate_ci(result, args.install_spec, args.platform, args.force)
         print(f"created GitHub Actions workflow: {path}")
     return 0
 
@@ -368,12 +402,12 @@ def cmd_deploy(args: argparse.Namespace) -> int:
 
 def cmd_package(args: argparse.Namespace) -> int:
     root = _project(args)
-    stage = deploy(root, _store(args), binary=Path(args.binary) if args.binary else None, force=True)
-    try:
-        archive, sidecar = package_stage(stage, args.format)
-    finally:
-        if stage.exists():
-            remove_packaged_stage(stage, root / "dist")
+    dist = root / "dist"
+    dist.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist, prefix=".enm-") as temporary:
+        stage = deploy(root, _store(args), binary=Path(args.binary) if args.binary else None,
+                       staging_root=Path(temporary))
+        archive, sidecar = package_stage(stage, args.format, dist)
     print(archive)
     print(sidecar)
     return 0
@@ -381,8 +415,7 @@ def cmd_package(args: argparse.Namespace) -> int:
 
 def cmd_ci_init(args: argparse.Namespace) -> int:
     root = _project(args)
-    version = load_manifest(root)["eui"]["version"]
-    path = generate_ci(root, version, install_spec=args.install_spec)
+    path = generate_ci(root, args.install_spec, args.platform, args.force)
     print(path)
     return 0
 
@@ -403,8 +436,8 @@ def parser() -> argparse.ArgumentParser:
     doctor_fix = doctor_sub.add_parser("fix", help="install missing dependencies")
     doctor_fix.add_argument("--yes", action="store_true", help="auto-confirm required dependency installations")
     doctor_fix.add_argument("--force", action="store_true", help="also offer to install optional dependencies (cannot be combined with --yes)")
-    doctor_fix.add_argument("--project", help="project directory to infer backend requirements from")
-    doctor_fix.add_argument("--deep", action="store_true", help="configure and link a real application against the active SDK")
+    doctor_fix.add_argument("--project", default=argparse.SUPPRESS, help="project directory to infer backend requirements from")
+    doctor_fix.add_argument("--deep", action="store_true", default=argparse.SUPPRESS, help="configure and link a real application against the selected SDK")
     doctor_fix.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     doctor_fix.set_defaults(func=cmd_doctor_fix)
 
@@ -419,7 +452,9 @@ def parser() -> argparse.ArgumentParser:
     installed.add_argument("--json", action="store_true")
     installed.set_defaults(func=cmd_sdk_installed)
     install = sdk_commands.add_parser("install", help="download and verify a release SDK")
-    install.add_argument("version", nargs="?", default="latest")
+    install.add_argument("version", nargs="?")
+    install.add_argument("--project", help="install the SDK pinned by this project if missing")
+    install.add_argument("--source", help="override SDK source for this install: github or HTTPS mirror base URL")
     install.add_argument("--include-prerelease", action="store_true")
     install.add_argument("--force", action="store_true")
     install.add_argument("--allow-unverified", action="store_true")
@@ -430,7 +465,7 @@ def parser() -> argparse.ArgumentParser:
     sdk_path = sdk_commands.add_parser("path", help="print the active SDK path")
     sdk_path.set_defaults(func=cmd_sdk_path)
     uninstall = sdk_commands.add_parser("uninstall", help="remove one installed SDK version")
-    uninstall.add_argument("version", help="required EUI release tag, for example v0.5.5")
+    uninstall.add_argument("version", help="required EUI release tag, for example v0.6.7")
     uninstall.add_argument("--force", action="store_true", help="allow removing the active SDK")
     uninstall.set_defaults(func=cmd_sdk_uninstall)
 
@@ -438,6 +473,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("name")
     init.add_argument("--path")
     init.add_argument("--version", help="EUI release tag; defaults to active or latest")
+    init.add_argument("--sdk-source", default="github", help="save github or an HTTPS mirror base URL in eui.source")
     init.add_argument("--force", action="store_true")
     init.add_argument("--ci", choices=("github",), help="also initialize a CI provider")
     init.add_argument("--install-spec", help="pip source for ENM; required with --ci")
@@ -480,6 +516,10 @@ def parser() -> argparse.ArgumentParser:
     ci_init.add_argument("provider", choices=("github",))
     ci_init.add_argument("--project")
     ci_init.add_argument("--install-spec", required=True, help="pip source for ENM")
+    ci_init.add_argument("--force", action="store_true", help="replace an existing workflow")
+    for command in (init, ci_init):
+        command.add_argument("--platform", choices=("host", "windows", "linux", "macos", "all"),
+                             default="host", help="GitHub Actions build platform (default: host)")
     ci_init.set_defaults(func=cmd_ci_init)
     return root
 
@@ -488,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return int(args.func(args))
-    except ReleaseError as exc:
+    except (ReleaseError, OSError) as exc:
         print(f"{level_label('error', sys.stderr)}: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

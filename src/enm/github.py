@@ -14,12 +14,13 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
+from . import __version__
 
 REPOSITORY = "sudoevolve/EUI-NEO"
 API_ROOT = f"https://api.github.com/repos/{REPOSITORY}"
-USER_AGENT = "enm/0.1"
+USER_AGENT = f"enm/{__version__}"
 
 
 class ReleaseError(RuntimeError):
@@ -42,6 +43,29 @@ class Release:
     prerelease: bool
     assets: tuple[Asset, ...]
     page_url: str
+
+
+def validate_sdk_source(source: str) -> None:
+    if source == "github":
+        return
+    if isinstance(source, str) and not re.search(r"[\s\x00-\x1f\\?#{}]", source):
+        try:
+            parsed = urlparse(source)
+            if (parsed.scheme == "https" and parsed.hostname and parsed.username is None
+                    and not parsed.params and parsed.port != 0):
+                return
+        except ValueError:
+            pass
+    raise ReleaseError("SDK source must be 'github' or an HTTPS base URL without credentials, query or fragment")
+
+
+def pinned_sdk_release(version: str, platform_name: str, arch: str, sha256: str) -> Release:
+    """Resolve a known artifact without contacting the GitHub Releases API."""
+    extension = "zip" if platform_name == "windows" else "tar.gz"
+    name = f"EUI-NEO-{version}-{platform_name}-{arch}-sdk.{extension}"
+    releases = f"https://github.com/{REPOSITORY}/releases"
+    asset = Asset(name, f"{releases}/download/{version}/{name}", 0, f"sha256:{sha256}")
+    return Release(version, version, "", "-" in version, (asset,), f"{releases}/tag/{version}")
 
 
 def normalize_platform(value: str | None = None) -> str:
@@ -145,10 +169,7 @@ class ReleaseClient:
             if not releases:
                 raise ReleaseError("no suitable EUI-NEO release was found")
             return releases[0]
-        try:
-            item = self._json(f"{API_ROOT}/releases/tags/{version}")
-        except ReleaseError as exc:
-            raise ReleaseError(f"EUI-NEO release {version} was not found") from exc
+        item = self._json(f"{API_ROOT}/releases/tags/{version}")
         release = self._parse(item)
         if release.prerelease and not include_prerelease:
             raise ReleaseError(
@@ -175,15 +196,27 @@ def download_asset(asset: Asset, destination: Path) -> None:
     parsed = urlparse(asset.url)
     if parsed.scheme != "https" or parsed.hostname != "github.com":
         raise ReleaseError(f"refusing non-GitHub release URL: {asset.url}")
+    _download(asset.name, asset.url, destination)
+
+
+def download_mirror_asset(asset: Asset, destination: Path, source: str, version: str) -> None:
+    validate_sdk_source(source)
+    if not asset.digest or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", asset.digest):
+        raise ReleaseError("mirror downloads require a SHA-256 digest from GitHub or eui.sha256")
+    url = f"{source.rstrip('/')}/{quote(version, safe='')}/{quote(asset.name, safe='')}"
+    _download(asset.name, url, destination)
+
+
+def _download(name: str, url: str, destination: Path) -> None:
     request = urllib.request.Request(
-        asset.url,
+        url,
         headers={"Accept": "application/octet-stream", "User-Agent": USER_AGENT},
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response, destination.open("wb") as out:
             shutil.copyfileobj(response, out)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ReleaseError(f"failed to download {asset.name}: {exc}") from exc
+        raise ReleaseError(f"failed to download {name}: {exc}") from exc
 
 
 def verify_digest(path: Path, digest: str | None, allow_unverified: bool = False) -> str:

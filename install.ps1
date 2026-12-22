@@ -9,11 +9,10 @@ param(
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$python = (Get-Command python -ErrorAction Stop).Source
 $installRoot = Join-Path $env:LOCALAPPDATA "Programs\enm"
 $binDir = Join-Path $installRoot "bin"
 $launcher = Join-Path $binDir "enm.cmd"
-$releaseApi = "https://api.github.com/repos/MRoldL001/ENM/releases?per_page=100"
+$releaseApi = "https://api.github.com/repos/MRoldL001/ENM/releases"
 
 function Show-Banner {
     $encoded = "4paI4paI4paI4paI4paI4paI4paI4pWX4paI4paI4paI4pWXICAg4paI4paI4pWX4paI4paI4paI4pWXICAg4paI4paI4paI4pWXCuKWiOKWiOKVlOKVkOKVkOKVkOKVkOKVneKWiOKWiOKWiOKWiOKVlyAg4paI4paI4pWR4paI4paI4paI4paI4pWXIOKWiOKWiOKWiOKWiOKVkQrilojilojilojilojilojilZcgIOKWiOKWiOKVlOKWiOKWiOKVlyDilojilojilZHilojilojilZTilojilojilojilojilZTilojilojilZEK4paI4paI4pWU4pWQ4pWQ4pWdICDilojilojilZHilZrilojilojilZfilojilojilZHilojilojilZHilZrilojilojilZTilZ3ilojilojilZEK4paI4paI4paI4paI4paI4paI4paI4pWX4paI4paI4pWRIOKVmuKWiOKWiOKWiOKWiOKVkeKWiOKWiOKVkSDilZrilZDilZ0g4paI4paI4pWRCuKVmuKVkOKVkOKVkOKVkOKVkOKVkOKVneKVmuKVkOKVnSAg4pWa4pWQ4pWQ4pWQ4pWd4pWa4pWQ4pWdICAgICDilZrilZDilZ0K"
@@ -29,7 +28,8 @@ function Select-InstallSource {
         "Install ENM from this folder",
         "Download ENM from GitHub Releases"
     )
-    $selected = 0
+    $selected = if ((Test-Path -LiteralPath (Join-Path $projectRoot "pyproject.toml") -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $projectRoot "src\enm\cli.py") -PathType Leaf)) { 0 } else { 1 }
     $top = [Console]::CursorTop
     [Console]::CursorVisible = $false
     try {
@@ -132,6 +132,8 @@ function Get-LocalPackage {
     $projectFile = Join-Path $Root "pyproject.toml"
     $required = @(
         $projectFile,
+        (Join-Path $Root "LICENSE"),
+        (Join-Path $Root "src\enm\__main__.py"),
         (Join-Path $Root "src\enm\__init__.py"),
         (Join-Path $Root "src\enm\cli.py")
     )
@@ -159,27 +161,38 @@ function Get-GitHubPackage {
     param([string]$RequestedVersion)
     $headers = @{
         Accept = "application/vnd.github+json"
-        "User-Agent" = "enm-installer/0.1"
+        "User-Agent" = "enm-installer"
         "X-GitHub-Api-Version" = "2022-11-28"
+    }
+    $uri = "${releaseApi}?per_page=100"
+    if ($RequestedVersion) {
+        $wantedTag = "v" + ($RequestedVersion -replace '^v', '')
+        $uri = "$releaseApi/tags/$wantedTag"
     }
     try {
         $releases = @(Invoke-WithClover "Checking GitHub Releases" {
             param($Uri, $Headers)
             $ErrorActionPreference = "Stop"
-            $response = Invoke-RestMethod -Uri $Uri -Headers $Headers
+            try {
+                $response = Invoke-RestMethod -Uri $Uri -Headers $Headers -TimeoutSec 30
+            } catch {
+                $status = [int]$_.Exception.Response.StatusCode
+                if ($status -eq 404) { throw "Release not found at $Uri" }
+                if ($status -in 403, 429) { throw "GitHub denied access or rate-limited the request (HTTP $status). Retry later or use -Source Local." }
+                throw
+            }
             foreach ($release in @($response)) {
                 Write-Output $release
             }
-        } @($releaseApi, $headers))
+        } @($uri, $headers))
     } catch {
-        throw "Could not read ENM Releases. No published Release was found, or GitHub could not be reached."
+        throw "Could not read ENM Releases: $($_.Exception.Message)"
     }
     $releases = @($releases | Where-Object { $_ -and $_.tag_name -and -not $_.draft })
     if (-not $releases.Count) {
         throw "No published ENM Release was found."
     }
     if ($RequestedVersion) {
-        $wantedTag = if ($RequestedVersion.StartsWith("v")) { $RequestedVersion } else { "v$RequestedVersion" }
         $release = @($releases | Where-Object { $_.tag_name -eq $wantedTag }) | Select-Object -First 1
         if (-not $release) {
             throw "ENM Release $wantedTag was not found."
@@ -202,7 +215,7 @@ function Get-GitHubPackage {
         Invoke-WithClover "Downloading ENM $($versionMatch.Groups['version'].Value)" {
             param($Uri, $Destination, $Headers)
             $ErrorActionPreference = "Stop"
-            Invoke-WebRequest -Uri $Uri -Headers $Headers -OutFile $Destination
+            Invoke-WebRequest -UseBasicParsing -Uri $Uri -Headers $Headers -OutFile $Destination -TimeoutSec 180
         } @($release.zipball_url, $archive, $headers)
         Invoke-WithClover "Extracting ENM source" {
             param($Archive, $Destination)
@@ -219,7 +232,8 @@ function Get-GitHubPackage {
             } finally {
                 $zip.Dispose()
             }
-            Expand-Archive -LiteralPath $Archive -DestinationPath $Destination
+            # The destination is new. Use the two-argument .NET Framework overload on PS 5.1.
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($Archive, $Destination)
         } @($archive, $extractRoot)
         $sourceFolders = @(Get-ChildItem -LiteralPath $extractRoot -Directory)
         if ($sourceFolders.Count -ne 1) {
@@ -237,70 +251,154 @@ function Get-GitHubPackage {
     }
 }
 
-function Assert-NotDowngrade {
-    param([Parameter(Mandatory)] [string]$Candidate)
-    $installedText = & $python -c "import importlib.metadata as m; print(m.version('enm')) if any(d.metadata.get('Name','').lower() == 'enm' for d in m.distributions()) else None"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Could not inspect the installed ENM version."
+function Find-BasePython {
+    $commands = @(Get-Command py.exe, python.exe -CommandType Application -All -ErrorAction SilentlyContinue)
+    foreach ($command in $commands) {
+        $exe = $command.Source
+        $options = @()
+        if ($command.Name -eq "py.exe") { $options = @("-3") }
+        try {
+            $probe = & $exe @options -I -c "import sys, venv; print('ENM_OK' if sys.version_info >= (3, 9) else 'OLD')" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $probe -eq "ENM_OK") {
+                return [pscustomobject]@{ Exe = $exe; Options = $options }
+            }
+        } catch { continue }
     }
-    $installedText = "$installedText".Trim()
-    if ($installedText -and ([version]$Candidate -lt [version]$installedText)) {
-        throw "Refusing to downgrade ENM from $installedText to $Candidate."
+    throw "Python 3.9+ with venv is required. Install Python for Windows and enable py or python on PATH."
+}
+
+function Get-PreviousInstall {
+    if (-not (Test-Path -LiteralPath $launcher)) { return }
+    $content = [IO.File]::ReadAllText($launcher)
+    if ($content -match '^@echo off\r?\n"%~dp0\.\.\\(env-[a-f0-9]{32})\\Scripts\\python\.exe" -I -m enm %\*\s*$') {
+        $folder = Join-Path $installRoot $Matches[1]
+        $info = Get-Content -Raw -LiteralPath (Join-Path $folder "install.json") | ConvertFrom-Json
+        if ($info.owner -ne "ENM" -or $info.version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid ENM install record in $folder"
+        }
+        return [pscustomobject]@{ Folder = $folder; Version = $info.version }
+    }
+    if ($content -match '^@echo off\r?\n"([^"\r\n]+\\python\.exe)" -m enm %\*\s*$') {
+        $legacyPython = $Matches[1]
+        Write-Warning "Legacy installation detected. The existing pip package in $legacyPython will be kept."
+        if (Test-Path -LiteralPath $legacyPython -PathType Leaf) {
+            $known = @(Get-Command python.exe -CommandType Application -All -ErrorAction SilentlyContinue)
+            if ($legacyPython -notin $known.Source) {
+                throw "Restore the previous Python on PATH before migration: $legacyPython"
+            }
+            $installed = & $legacyPython -E -c "import importlib.metadata as m; print(next((d.version for d in m.distributions() if d.metadata.get('Name','').lower() == 'enm'), '0.0.0'))"
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect the legacy ENM installation." }
+            return [pscustomobject]@{ Folder = $null; Version = "$installed".Trim() }
+        }
+        return
+    }
+    throw "Refusing to replace an unrecognized launcher at $launcher"
+}
+
+function Remove-ManagedEnvironment([string]$Folder) {
+    $item = Get-Item -LiteralPath $Folder -Force
+    if ($item.Parent.FullName -ne [IO.Path]::GetFullPath($installRoot) -or
+        $item.Name -notmatch '^env-[a-f0-9]{32}$' -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected ENM environment path: $Folder"
+    }
+    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+}
+
+function Test-Launcher([string]$Path, [string]$Expected) {
+    $actual = & $Path --version
+    if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne "enm $Expected") {
+        throw "Expected enm $Expected, got '$actual' (exit $LASTEXITCODE)."
     }
 }
 
-Show-Banner
-if (-not $Source) {
-    $Source = Select-InstallSource
+function Install-PackageFiles($Package, $Python) {
+    foreach ($path in @($installRoot, $binDir, $launcher)) {
+        if ((Test-Path -LiteralPath $path) -and
+            ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to install through a link: $path"
+        }
+    }
+    $previous = Get-PreviousInstall
+    if ($previous -and [version]$Package.Version -lt [version]$previous.Version) {
+        throw "Refusing to downgrade ENM from $($previous.Version) to $($Package.Version)."
+    }
+    $id = [guid]::NewGuid().ToString("N")
+    $folder = Join-Path $installRoot "env-$id"
+    $candidate = Join-Path $binDir "$id.cmd"
+    $backup = Join-Path $binDir "$id.bak"
+    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $pathUpdated = $false
+    $switched = $false
+    $committed = $false
+    try {
+        $options = $Python.Options
+        $exe = $Python.Exe
+        & $exe @options -I -m venv --without-pip $folder
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the ENM virtual environment." }
+        # ENM is pure Python with no runtime dependencies or build-time code generation.
+        $site = Join-Path $folder "Lib\site-packages"
+        Copy-Item -LiteralPath (Join-Path $Package.InstallTarget "src\enm") -Destination $site -Recurse
+        Copy-Item -LiteralPath (Join-Path $Package.InstallTarget "LICENSE") -Destination $folder
+        @{ owner = "ENM"; version = $Package.Version; source = $Source; python = $exe } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder "install.json") -Encoding UTF8
+
+        $line = '"%~dp0..\env-' + $id + '\Scripts\python.exe" -I -m enm %*'
+        [IO.File]::WriteAllLines($candidate, [string[]]@("@echo off", $line), [Text.Encoding]::ASCII)
+        Test-Launcher $candidate $Package.Version
+
+        $entries = @($userPath -split ";" | Where-Object { $_ -and $_.TrimEnd("\") -ne $binDir })
+        $newPath = (@($binDir) + $entries) -join ";"
+        if ($newPath -ne $userPath) {
+            [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
+            $pathUpdated = $true
+        }
+        if ($previous) {
+            [IO.File]::Replace($candidate, $launcher, $backup)
+        } else {
+            [IO.File]::Move($candidate, $launcher)
+        }
+        $switched = $true
+        Test-Launcher $launcher $Package.Version
+        $committed = $true
+    } finally {
+        if (-not $committed) {
+            if ($switched) {
+                if (Test-Path -LiteralPath $backup) {
+                    [IO.File]::Replace($backup, $launcher, "$candidate.failed")
+                    Remove-Item -LiteralPath "$candidate.failed" -Force
+                } else {
+                    Remove-Item -LiteralPath $launcher -Force
+                }
+            }
+            if ($pathUpdated) { [Environment]::SetEnvironmentVariable("Path", $userPath, "User") }
+            if (Test-Path -LiteralPath $folder) { Remove-ManagedEnvironment $folder }
+        }
+        if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Force }
+    }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force -ErrorAction Continue }
+    if ($previous.Folder) {
+        try { Remove-ManagedEnvironment $previous.Folder }
+        catch { Write-Warning "Old environment retained: $($_.Exception.Message)" }
+    }
+    Write-Host "ENM $($Package.Version) installed. Open a new terminal and run: enm doctor" -ForegroundColor Green
 }
 
 $package = $null
-$installError = $null
 try {
-    if ($Source -eq "Local" -and $Version) {
-        throw "-Version can only be used with -Source GitHub."
-    }
+    Show-Banner
+    if (-not $Source) { $Source = if ($Version) { "GitHub" } else { Select-InstallSource } }
+    if ($Source -eq "Local" -and $Version) { throw "-Version requires -Source GitHub." }
+    $python = Find-BasePython
     $package = if ($Source -eq "Local") { Get-LocalPackage } else { Get-GitHubPackage -RequestedVersion $Version }
-    Assert-NotDowngrade $package.Version
-    Write-Host "Installing ENM $($package.Version) from $Source source."
-    Invoke-WithClover "Installing ENM $($package.Version)" {
-        param($Python, $Target)
-        # pip writes ordinary warnings to stderr; rely on its exit code instead.
-        $ErrorActionPreference = "Continue"
-        & $Python -m pip install --disable-pip-version-check --no-warn-script-location --upgrade $Target 2>&1 |
-            ForEach-Object { "$_" }
-        $pipExit = $LASTEXITCODE
-        if ($pipExit -ne 0) { throw "pip failed with exit code $pipExit" }
-    } @($python, $package.InstallTarget)
-
-    New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-    $launcherContent = "@echo off`r`n`"$python`" -m enm %*`r`n"
-    [System.IO.File]::WriteAllText($launcher, $launcherContent, [System.Text.Encoding]::ASCII)
-
-    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $entries = @($userPath -split ";" | Where-Object { $_ })
-    $alreadyPresent = $entries | Where-Object {
-        [string]::Equals($_.TrimEnd("\"), $binDir.TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)
-    }
-    if (-not $alreadyPresent) {
-        [Environment]::SetEnvironmentVariable("Path", ((@($entries) + $binDir) -join ";"), "User")
-        Write-Host "Added $binDir to the user PATH."
-    }
-    if (-not (($env:Path -split ";") -contains $binDir)) {
-        $env:Path = "$env:Path;$binDir"
-    }
-
-    & $launcher --version
-    Write-Host "Installation complete. Open a new terminal, then run: enm doctor" -ForegroundColor Green
+    Write-Host "Installing ENM $($package.Version) from $Source."
+    Install-PackageFiles $package $python
 } catch {
-    $installError = $_.Exception.Message
-} finally {
-    if ($package -and $package.TemporaryRoot -and (Test-Path -LiteralPath $package.TemporaryRoot)) {
-        Remove-Item -LiteralPath $package.TemporaryRoot -Recurse -Force
-    }
-}
-
-if ($installError) {
-    Write-Host "ERROR: $installError" -ForegroundColor Red
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
+} finally {
+    if ($package.TemporaryRoot -and (Test-Path -LiteralPath $package.TemporaryRoot)) {
+        Remove-Item -LiteralPath $package.TemporaryRoot -Recurse -Force -ErrorAction Continue
+    }
 }

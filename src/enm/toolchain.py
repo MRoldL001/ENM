@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .msvc import find_visual_studio
+from .github import ReleaseError
+from .msvc import VisualStudio, find_visual_studio
 
 
 # Minimum compiler versions required by EUI-NEO upstream.
@@ -113,7 +114,9 @@ def _compiler_version(path: Path, family: str) -> tuple[tuple[int, ...] | None, 
             return tuple(int(p) for p in match.groups()), output.splitlines()[0]
         return None, output.splitlines()[0] if output else f"exit code {result.returncode}"
 
-    if family == "gcc":
+    if family == "unknown" and "clang" in output.lower():
+        family = "clang"
+    if family in {"gcc", "unknown"}:
         match = re.search(r"\b(\d+)\.(\d+)(?:\.\d+)?\b", output)
     elif family == "clang":
         match = re.search(r"(?:clang\s+version|version)\s+(\d+)\.(\d+)", output)
@@ -124,12 +127,12 @@ def _compiler_version(path: Path, family: str) -> tuple[tuple[int, ...] | None, 
     return None, output.splitlines()[0] if output else f"exit code {result.returncode}"
 
 
-def detect_compilers() -> list[Compiler]:
+def detect_compilers(*, visual_studio: VisualStudio | None = None, discover_vs: bool = True) -> list[Compiler]:
     compilers: list[Compiler] = []
 
     # On Windows, MSVC may not be on PATH; discover it via Visual Studio.
     if os.name == "nt":
-        vs = find_visual_studio()
+        vs = find_visual_studio() if discover_vs else visual_studio
         if vs is not None:
             cl = vs.path / "VC/Tools/MSVC" / vs.toolset_version / "bin/Hostx64/x64/cl.exe"
             if cl.is_file():
@@ -144,46 +147,82 @@ def detect_compilers() -> list[Compiler]:
         if family != expected_family:
             continue
         version, detail = _compiler_version(Path(path), family)
+        if family == "gcc" and "clang" in detail.lower():
+            # Apple's g++ is a Clang driver.
+            family = "clang"
         compilers.append(Compiler(Path(path), family, version or (0,), detail))
     return compilers
 
 
+COMPILER_MINIMUMS = {"msvc": MSVC_MINIMUM, "gcc": GCC_MINIMUM, "clang": CLANG_MINIMUM}
+
+
 def compiler_meets_minimum(compiler: Compiler) -> bool:
-    minimums = {"msvc": MSVC_MINIMUM, "gcc": GCC_MINIMUM, "clang": CLANG_MINIMUM}
-    minimum = minimums.get(compiler.family)
-    if minimum is None:
-        return True
-    return compiler.version >= minimum
+    minimum = COMPILER_MINIMUMS.get(compiler.family)
+    return minimum is not None and compiler.version >= minimum
 
 
-def resolve_compiler() -> Compiler | None:
-    for env_var in ("CXX", "CC"):
-        value = os.environ.get(env_var)
-        if value:
-            path = shutil.which(value)
-            if path:
-                family = _compiler_family(Path(path).name)
-                version, detail = _compiler_version(Path(path), family)
-                return Compiler(Path(path), family, version or (0,), detail)
-    compilers = detect_compilers()
+def resolve_compiler(compilers: list[Compiler] | None = None) -> Compiler | None:
+    # CC names the C compiler and must not be substituted for CXX.
+    value = os.environ.get("CXX")
+    if value:
+        path = shutil.which(value)
+        if not path:
+            return None
+        for candidate in compilers or []:
+            if candidate.path == Path(path):
+                return candidate
+        family = _compiler_family(Path(path).resolve().name)
+        version, detail = _compiler_version(Path(path), family)
+        if "clang" in detail.lower():
+            family = "clang"
+        elif family == "unknown" and ("gcc" in detail.lower() or "free software foundation" in detail.lower()):
+            family = "gcc"
+        return Compiler(Path(path), family, version or (0,), detail)
+    if compilers is None:
+        compilers = detect_compilers()
     return compilers[0] if compilers else None
 
 
-def resolve_toolchain_compiler(manifest: dict[str, Any]) -> Compiler | None:
-    """Return a compiler matching the manifest toolchain constraint, or None."""
+@dataclass
+class BuildTools:
+    compilers: list[Compiler]
+    selected: Compiler | None
+    visual_studio: VisualStudio | None
+    default: Compiler | None
+
+
+def select_build_tools(manifest: dict[str, Any]) -> BuildTools:
+    """Select once, using the same generator policy for configure and doctor."""
+    vs = find_visual_studio() if os.name == "nt" else None
+    compilers = detect_compilers(visual_studio=vs, discover_vs=False)
     toolchain = manifest.get("toolchain") or {}
     family = toolchain.get("compiler")
-    if not family:
-        return None
-    version_text = toolchain.get("version", "")
-    constraint = VersionConstraint.parse(version_text) if version_text else None
+    if os.name == "nt" and family in (None, "msvc"):
+        default = next((c for c in compilers if c.family == "msvc"), None)
+    else:
+        default = resolve_compiler(compilers)
+    selected = default
+    if family:
+        constraint = VersionConstraint.parse(toolchain.get("version", ""))
+        candidates = ([default] if default else []) + compilers
+        selected = next((c for c in candidates if c.family == family and constraint.match(c.version)), None)
+    return BuildTools(compilers, selected, vs, default)
 
-    current = resolve_compiler()
-    if current is not None and current.family == family:
-        if constraint is None or constraint.match(current.version):
-            return current
 
-    for compiler in detect_compilers():
-        if compiler.family == family and (constraint is None or constraint.match(compiler.version)):
-            return compiler
-    return None
+def cmake_toolchain_args(compiler: Compiler | None, vs: VisualStudio | None = None) -> list[str]:
+    if os.name == "nt" and (compiler is None or compiler.family == "msvc"):
+        args = ["-G", "Visual Studio 17 2022", "-A", "x64"]
+        if vs:
+            args.append(f"-DCMAKE_GENERATOR_INSTANCE={vs.path.as_posix()}")
+        return args
+    if shutil.which("ninja"):
+        generator = "Ninja"
+    elif os.name != "nt":
+        generator = "Unix Makefiles"
+    else:
+        raise ReleaseError("non-MSVC toolchain selected on Windows requires Ninja; install Ninja or switch to msvc")
+    args = ["-G", generator, "-DCMAKE_BUILD_TYPE=Release"]
+    if compiler:
+        args.append(f"-DCMAKE_CXX_COMPILER={compiler.path.as_posix()}")
+    return args

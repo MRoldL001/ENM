@@ -45,61 +45,47 @@ class StateTests(unittest.TestCase):
             self.assertNotIn("v1.2.3", state["installed"])
             self.assertNotIn("windows-x64", state["active"])
 
-    def test_install_does_not_change_existing_active_sdk(self):
+    def test_install_activation_and_rollback(self):
+        import hashlib
+        import io
+        import zipfile
         from unittest import mock
         from enm.github import Asset, Release
 
-        with tempfile.TemporaryDirectory() as directory:
-            store = self._store_with_sdk(Path(directory))
-            release = Release(
-                tag="v9.9.9",
-                name="v9.9.9",
-                published_at="2026-01-01T00:00:00Z",
-                prerelease=False,
-                assets=(Asset("eui-neo-windows-x64-sdk.zip", "", 0, None),),
-                page_url="",
-            )
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("lib/EuiNeoConfig.cmake", "original")
+        payload = data.getvalue()
+        asset = Asset("eui-windows-x64-sdk.zip", "", len(payload),
+                      "sha256:" + hashlib.sha256(payload).hexdigest())
 
-            def _fake_extract(archive: Path, destination: Path) -> None:
-                config = destination / "EuiNeoConfig.cmake"
-                config.parent.mkdir(parents=True, exist_ok=True)
-                config.write_text("", encoding="utf-8")
+        def download(asset, destination):
+            destination.write_bytes(payload)
 
-            with mock.patch("enm.state.download_asset"):
-                with mock.patch("enm.state.verify_digest", return_value="sha256"):
-                    with mock.patch("enm.state.extract_archive", side_effect=_fake_extract):
-                        installed = store.install(release, "windows", "x64")
-            self.assertEqual(installed.version, "v9.9.9")
-            state = store.load()
-            self.assertEqual(state["active"]["windows-x64"], "v1.2.3")
-
-    def test_install_activates_when_no_active_sdk(self):
-        from unittest import mock
-        from enm.github import Asset, Release
-
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, mock.patch("enm.state.download_asset", download):
             store = StateStore(Path(directory))
-            release = Release(
-                tag="v9.9.9",
-                name="v9.9.9",
-                published_at="2026-01-01T00:00:00Z",
-                prerelease=False,
-                assets=(Asset("eui-neo-windows-x64-sdk.zip", "", 0, None),),
-                page_url="",
-            )
+            for tag in ("v1.0.0", "v2.0.0"):
+                release = Release(tag, tag, "", False, (asset,), "")
+                sdk = store.install(release, "windows", "x64")
+                self.assertEqual(store.active("windows", "x64").version, "v1.0.0")
+            marker = sdk.path / "keep"
+            marker.touch()
+            before = store.load()
+            with mock.patch.object(store, "save", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    store.install(release, "windows", "x64", force=True)
+            self.assertTrue(marker.exists())
+            self.assertEqual(store.load(), before)
 
-            def _fake_extract(archive: Path, destination: Path) -> None:
-                config = destination / "EuiNeoConfig.cmake"
-                config.parent.mkdir(parents=True, exist_ok=True)
-                config.write_text("", encoding="utf-8")
+    def test_move_retries_transient_permission_error(self):
+        from unittest import mock
+        from enm.state import _move_sdk
 
-            with mock.patch("enm.state.download_asset"):
-                with mock.patch("enm.state.verify_digest", return_value="sha256"):
-                    with mock.patch("enm.state.extract_archive", side_effect=_fake_extract):
-                        installed = store.install(release, "windows", "x64")
-            self.assertEqual(installed.version, "v9.9.9")
-            state = store.load()
-            self.assertEqual(state["active"]["windows-x64"], "v9.9.9")
+        source = mock.Mock()
+        source.replace.side_effect = [PermissionError(), None]
+        with mock.patch("enm.state.time.sleep"):
+            _move_sdk(source, Path("sdk"))
+        self.assertEqual(source.replace.call_count, 2)
 
 
 if __name__ == "__main__":

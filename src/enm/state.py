@@ -4,6 +4,7 @@ import json
 import os
 import platform
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ from .github import (
     Release,
     ReleaseError,
     download_asset,
+    download_mirror_asset,
     extract_archive,
     normalize_arch,
     normalize_platform,
@@ -47,6 +49,17 @@ class InstalledSdk:
     @property
     def key(self) -> str:
         return f"{self.platform}-{self.arch}"
+
+
+def _move_sdk(source: Path, destination: Path) -> None:
+    # Windows file scanners can briefly hold newly extracted directories open.
+    for delay in (0.1, 0.3, 0.6, 1.0):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    source.replace(destination)
 
 
 class StateStore:
@@ -94,6 +107,7 @@ class StateStore:
         *,
         force: bool = False,
         allow_unverified: bool = False,
+        source: str = "github",
     ) -> InstalledSdk:
         self.ensure()
         asset = select_asset(release, "sdk", platform_name, arch)
@@ -106,40 +120,47 @@ class StateStore:
         archive = self.tmp_dir / f"{uuid.uuid4().hex}{archive_suffix}"
         staging = self.tmp_dir / f"sdk-{uuid.uuid4().hex}"
         try:
-            download_asset(asset, archive)
+            if source == "github":
+                download_asset(asset, archive)
+            else:
+                download_mirror_asset(asset, archive, source, release.tag)
             sha256 = verify_digest(archive, asset.digest, allow_unverified=allow_unverified)
             extract_archive(archive, staging)
             configs = list(staging.rglob("EuiNeoConfig.cmake"))
             if not configs:
                 raise ReleaseError(f"{asset.name} is not a valid EUI-NEO SDK archive")
             destination.parent.mkdir(parents=True, exist_ok=True)
+            installed = InstalledSdk(release.tag, platform_name, arch, destination, asset.name, sha256)
+            state = self.load()
+            state["installed"].setdefault(release.tag, {})[installed.key] = {
+                "path": str(destination),
+                "asset": asset.name,
+                "sha256": sha256,
+                "release_url": release.page_url,
+                "source": source,
+            }
+            state["active"].setdefault(installed.key, release.tag)
+            backup = self.tmp_dir / f"backup-{uuid.uuid4().hex}"
             if destination.exists():
-                shutil.rmtree(destination)
-            staging.replace(destination)
+                if not force:
+                    raise ReleaseError(f"SDK already installed: {destination}")
+                _move_sdk(destination, backup)
+            try:
+                _move_sdk(staging, destination)
+                self.save(state)
+            except Exception:
+                if not staging.exists() and destination.exists():
+                    _move_sdk(destination, staging)
+                if backup.exists():
+                    _move_sdk(backup, destination)
+                raise
+            if backup.exists():
+                shutil.rmtree(backup)
+            return installed
         finally:
             archive.unlink(missing_ok=True)
             if staging.exists():
                 shutil.rmtree(staging)
-        installed = InstalledSdk(
-            version=release.tag,
-            platform=platform_name,
-            arch=arch,
-            path=destination,
-            asset=asset.name,
-            sha256=sha256,
-        )
-        state = self.load()
-        version_entries = state["installed"].setdefault(release.tag, {})
-        version_entries[installed.key] = {
-            "path": str(destination),
-            "asset": asset.name,
-            "sha256": sha256,
-            "release_url": release.page_url,
-        }
-        if installed.key not in state["active"]:
-            state["active"][installed.key] = release.tag
-        self.save(state)
-        return installed
 
     def get_installed(self, version: str, platform_name: str, arch: str) -> InstalledSdk:
         state = self.load()

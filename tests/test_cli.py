@@ -21,18 +21,63 @@ class CliTests(unittest.TestCase):
             code = _print_checks([Check("cmake", "missing", "not found", required=True)])
         self.assertEqual(code, 1)
 
-    def test_sdk_list_accepts_specific_version(self):
-        args = parser().parse_args(["sdk", "list", "v0.5.6"])
-        self.assertEqual(args.version, "v0.5.6")
+    def test_project_install_uses_current_pin_and_reuses_local_sdk(self):
+        from unittest import mock
+        from enm.cli import main
+        from enm.project import create_project
+        from enm.github import ReleaseError
 
-    def test_sdk_commands_do_not_expose_host_overrides(self):
-        for command in (["sdk", "list"], ["sdk", "install"], ["sdk", "path"]):
-            with self.assertRaises(SystemExit):
-                parser().parse_args(command + ["--platform", "linux"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = create_project(Path(directory), "demo", "v0.6.7")
+            args = ["sdk", "install", "--project", str(root)]
+            with mock.patch("enm.cli._store") as store, mock.patch("enm.cli.ReleaseClient") as client:
+                self.assertEqual(main(args), 0)
+                client.assert_not_called()
+                store.return_value.get_installed.side_effect = ReleaseError("missing")
+                self.assertEqual(main(args), 0)
+                client.return_value.get_release.assert_called_once_with("v0.6.7", include_prerelease=False)
+                self.assertEqual(main(args + ["v0.5.6"]), 2)
 
-    def test_lock_compiler_parser_registered(self):
-        args = parser().parse_args(["lock-compiler"])
-        self.assertEqual(args.func.__name__, "cmd_lock_compiler")
+    def test_pinned_mirror_install_verifies_archive_and_cached_digest(self):
+        import hashlib
+        import zipfile
+        from unittest import mock
+        from enm.cli import main
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("lib/EuiNeoConfig.cmake", "config")
+        payload = buffer.getvalue()
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "app"
+            home = Path(directory) / "home"
+            cli = ["--home", str(home)]
+            source = "https://mirror.example/sdk/"
+            self.assertEqual(main(cli + ["init", "app", "--path", str(root), "--version", "v0.6.7",
+                                         "--sdk-source", source]), 0)
+            path = root / "enm-project.json"
+            manifest = json.loads(path.read_text())
+            manifest["eui"]["sha256"] = {"windows-x64": digest}
+            path.write_text(json.dumps(manifest))
+            args = cli + ["sdk", "install", "--project", str(root)]
+            with mock.patch("enm.cli.normalize_platform", return_value="windows"), \
+                    mock.patch("enm.cli.normalize_arch", return_value="x64"), \
+                    mock.patch("urllib.request.urlopen", side_effect=[io.BytesIO(payload), io.BytesIO(b"bad")]) as get:
+                self.assertEqual(main(args), 0)
+                request = get.call_args.args[0]
+                self.assertEqual(request.full_url, source + "v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip")
+                self.assertFalse(request.has_header("Authorization"))
+                self.assertEqual(main(args), 0)
+                self.assertEqual(get.call_count, 1)
+                self.assertEqual(main(args + ["--force", "--source", "github"]), 2)
+                self.assertTrue(get.call_args.args[0].full_url.startswith("https://github.com/"))
+                self.assertEqual(StateStore(home).active("windows", "x64").sha256, digest)
+                manifest["eui"]["sha256"]["windows-x64"] = "0" * 64
+                path.write_text(json.dumps(manifest))
+                self.assertEqual(main(args), 2)
+                self.assertEqual(main(args + ["--allow-unverified"]), 2)
+                self.assertEqual(get.call_count, 2)
 
     def test_lock_compiler_writes_toolchain_to_manifest(self):
         from unittest import mock
@@ -157,6 +202,11 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(args.func(args), 0)
             self.assertIn("v1.2.3", output.getvalue())
             self.assertIn(str(root / "sdk"), output.getvalue())
+            args.json = True
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(args.func(args), 0)
+            row, = json.loads(output.getvalue())
+            self.assertEqual((row["platform"], row["source"], row["sha256"]), (key, "github", "abc"))
 
 
 if __name__ == "__main__":

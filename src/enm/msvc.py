@@ -47,7 +47,7 @@ def find_visual_studio() -> VisualStudio | None:
     if not vswhere:
         return None
     try:
-        base = [str(vswhere), "-latest", "-products", "*", "-format", "json", "-utf8"]
+        base = [str(vswhere), "-version", "[17.0,18.0)", "-latest", "-products", "*", "-format", "json", "-utf8"]
         result = subprocess.run(
             [*base, "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"],
             capture_output=True,
@@ -57,7 +57,7 @@ def find_visual_studio() -> VisualStudio | None:
         instances = json.loads(result.stdout.decode("utf-8-sig", errors="replace"))
         if not instances:
             result = subprocess.run(
-                [str(vswhere), "-all", "-products", "*", "-format", "json", "-utf8"],
+                [str(vswhere), "-version", "[17.0,18.0)", "-all", "-products", "*", "-format", "json", "-utf8"],
                 capture_output=True,
                 timeout=10,
                 check=False,

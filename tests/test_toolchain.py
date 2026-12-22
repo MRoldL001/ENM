@@ -9,37 +9,19 @@ from enm.toolchain import Compiler, VersionConstraint, detect_compilers, resolve
 
 
 class VersionConstraintTests(unittest.TestCase):
-    def test_single_minimum(self):
-        c = VersionConstraint.parse(">=19.44")
-        self.assertTrue(c.match((19, 44)))
-        self.assertTrue(c.match((19, 45)))
-        self.assertFalse(c.match((19, 43)))
-
-    def test_range(self):
-        c = VersionConstraint.parse(">=19.44,<20")
-        self.assertTrue(c.match((19, 44)))
-        self.assertTrue(c.match((19, 50)))
-        self.assertFalse(c.match((20, 0)))
-        self.assertFalse(c.match((19, 43)))
-
-    def test_exact(self):
-        c = VersionConstraint.parse("=14.0")
-        self.assertTrue(c.match((14, 0)))
-        self.assertFalse(c.match((14, 1)))
-
-    def test_greater_than(self):
-        c = VersionConstraint.parse(">19.44")
-        self.assertFalse(c.match((19, 44)))
-        self.assertTrue(c.match((19, 45)))
-
-    def test_less_than_or_equal(self):
-        c = VersionConstraint.parse("<=19.44")
-        self.assertTrue(c.match((19, 44)))
-        self.assertTrue(c.match((19, 43)))
-        self.assertFalse(c.match((19, 45)))
-
-    def test_str(self):
-        self.assertEqual(str(VersionConstraint.parse(">=19.44,<20")), ">=19.44,<20")
+    def test_version_boundaries(self):
+        for expression, matches in (
+            (">=19.44,<20", (False, True, True, False)),
+            ("=19.44", (False, True, False, False)),
+            (">19.44", (False, False, True, True)),
+            ("<=19.44", (True, True, False, False)),
+        ):
+            with self.subTest(expression=expression):
+                constraint = VersionConstraint.parse(expression)
+                versions = ((19, 43), (19, 44), (19, 45), (20, 0))
+                self.assertEqual(tuple(map(constraint.match, versions)), matches)
+        with self.assertRaises(ValueError):
+            VersionConstraint.parse(">=19.x")
 
 
 class CompilerDetectionTests(unittest.TestCase):
