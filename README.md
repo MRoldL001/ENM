@@ -19,7 +19,6 @@
   <img src="https://img.shields.io/badge/ENM-0.4.1-2F80ED?style=flat-square" alt="ENM 0.4.1">
   <img src="https://img.shields.io/badge/Python-%E2%89%A53.9-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=flat-square" alt="MIT License">
-  <a href="https://mitncpulse.dev/#repo/MRoldL001/ENM" target="_blank" rel="noopener noreferrer"><img src="https://mitncpulse.dev/badges/1334741592-light.svg" alt="MRoldL001/ENM | MITNC Pulse" width="138" height="24"/></a>
 </div>
 
 ---
@@ -504,3 +503,5 @@ ENM 是由独立开发者制作的第三方工具，与 EUI-NEO 作者没有隶�
 ## 📜 许可证
 
 ENM 使用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。该许可证公开源码，排除 Anthropic, PBC 及条款所列相关方，不属于 OSI 批准的开源许可证。EUI-NEO 及其依赖仍使用各自的许可证。
+
+[![MITNC Pulse](https://mitncpulse.dev/badges/1334741592-light.svg)](https://mitncpulse.dev/#repo/MRoldL001/ENM)
