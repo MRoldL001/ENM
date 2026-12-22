@@ -21,6 +21,8 @@
   <img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=flat-square" alt="MIT License">
 </div>
 
+[![MITNC Pulse](https://mitncpulse.dev/badges/1334741592-light.svg)](https://mitncpulse.dev/#repo/MRoldL001/ENM)
+
 ---
 
 ENM 是一个非官方的 EUI-NEO 命令行工具。它帮你完成 SDK 下载、环境检查、应用创建、构建和打包，不需要把自己的应用放进 EUI-NEO 源码目录。
