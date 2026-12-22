@@ -26,7 +26,7 @@
 ENM 是一个非官方的 EUI-NEO 命令行工具。它帮你完成 SDK 下载、环境检查、应用创建、构建和打包，不需要把自己的应用放进 EUI-NEO 源码目录。
 
 > [!IMPORTANT]
-> ENM 会直接读取 EUI-NEO 的 [GitHub Releases](https://github.com/sudoevolve/EUI-NEO/releases)。版本列表、最新版和下载地址都来自上游，不需要等待 ENM 更新版本表。
+> ENM 会直接读取 EUI-NEO 的 [GitHub Releases](https://github.com/sudoevolve/EUI-NEO/releases)。因此不会出现漏版本等问题，如出现请检查上游。
 
 ## ✨ 能做什么
 
@@ -45,15 +45,13 @@ ENM 是一个非官方的 EUI-NEO 命令行工具。它帮你完成 SDK 下载�
 需要提前安装：
 
 - Python 3.9 或更高版本
-- 需要 C++17 编译器。CMake 基线为 3.14，使用 Visual Studio 2022 生成器时至少需要 3.21。运行测试需要 [CTest 3.20+](https://cmake.org/cmake/help/v3.20/release/3.20.html)。Windows 推荐安装 Visual Studio 2022 Build Tools 的 C++ 桌面开发工作负载。
+- 需要 C++17 编译器。CMake 基线为 3.14，使用 Visual Studio 2022 生成器时至少需要 3.21。运行测试需要 [CTest 3.20+](https://cmake.org/cmake/help/v3.20/release/3.20.html)。Windows 环境下推荐安装 Visual Studio 2022 Build Tools 的 C++ 桌面开发工作负载。
 
 ### 安装 ENM
 
-Windows 安装器会通过 `py -3` 或 `python` 查找带有 `venv` 的 Python 3.9+，并将 ENM 安装到 `%LOCALAPPDATA%\Programs\enm` 下的独立虚拟环境。请保留创建该环境的 Python。安装器不依赖 pip，本地源码安装无需联网。
+Windows 安装器会通过 `py -3` 或 `python` 查找带有 `venv` 的 Python 3.9+，并将 ENM 安装到 `%LOCALAPPDATA%\Programs\enm` 下的独立虚拟环境。请保留创建该环境的 Python。
 
 #### 方式一：下载完整源码
-
-适合需要离线保存源码、查看实现或之后重新安装的用户。
 
 1. 打开 [ENM Releases](https://github.com/MRoldL001/ENM/releases)，选择需要的版本。
 2. 展开 `Assets`，下载 GitHub 自动生成的 `Source code (zip)`。
@@ -61,11 +59,9 @@ Windows 安装器会通过 `py -3` 或 `python` 查找带有 `venv` 的 Python 3
 4. 进入解压后的目录，双击 `install.cmd`。
 5. 选择 `Install ENM from this folder`。
 
-安装器会确认当前目录包含 `pyproject.toml` 和 `src/enm` 等必要文件，然后从本地源码安装。安装完成后，下载和解压的源码都不会被删除。
+安装器会确认当前目录包含 `pyproject.toml` 和 `src/enm` 等必要文件，然后从本地源码安装。安装完成后，下载和解压的源码仍会本地保留。
 
 #### 方式二：只下载安装器
-
-适合只想安装和使用 ENM、不想长期保存完整源码的用户。
 
 1. 下载 [`install.cmd`](https://raw.githubusercontent.com/MRoldL001/ENM/main/install.cmd)。
 2. 下载 [`install.ps1`](https://raw.githubusercontent.com/MRoldL001/ENM/main/install.ps1)。
@@ -73,7 +69,7 @@ Windows 安装器会通过 `py -3` 或 `python` 查找带有 `venv` 的 Python 3
 4. 双击 `install.cmd`。
 5. 选择 `Download ENM from GitHub Releases`，再用方向键选择版本并按 Enter。
 
-两个安装器文件必须同时存在，因为 `install.cmd` 会启动同目录下的 `install.ps1`。联网安装会下载所选 Release 的 `Source code (zip)`，在系统临时目录中解压并安装；无论成功还是失败，临时下载和解压文件都会被清理。你手动下载的 `install.cmd` 和 `install.ps1` 不会被删除。
+两个安装器文件必须同时存在，因为 `install.cmd` 会启动同目录下的 `install.ps1`。联网安装会下载所选 Release 的 `Source code (zip)`，在系统临时目录中解压并安装；此种方式下无论成功还是失败，临时下载和解压文件都会被清理。
 
 #### 从 PowerShell 启动
 
@@ -92,7 +88,7 @@ Windows 安装器会通过 `py -3` 或 `python` 查找带有 `venv` 的 Python 3
 
 ```powershell
 .\install.cmd -Source Local
-.\install.cmd -Source GitHub -Version 0.3.0
+.\install.cmd -Source GitHub -Version [VERSION]
 ```
 
 完成后请打开一个新终端并确认：
@@ -107,13 +103,13 @@ enm doctor
 > [!WARNING]
 > 只有完整解压 Release 源码后才能选择本地安装。只下载两个安装器文件时必须选择 GitHub Releases，并保持网络可用。
 
-卸载时使用与安装器配套的 [uninstall.ps1](uninstall.ps1)。只下载了两个安装文件时，需另行下载该脚本。
+卸载时请使用与安装器配套的 [uninstall.ps1](uninstall.ps1)以保证本地不存在残留。只下载了两个安装文件时，需另行下载该脚本。
 
 ```powershell
 .\uninstall.ps1
 ```
 
-卸载会移除安装器管理的虚拟环境、启动器和用户 PATH 项，保留 EUI-NEO SDK、缓存和项目。对于仍使用旧启动器的安装，卸载脚本只使用启动器记录的 Python 调用 pip。若该解释器不在 PATH 或 pip 失败，会保留启动器及 PATH 项。
+卸载会移除安装器管理的虚拟环境、启动器和用户 PATH 项，保留 EUI-NEO SDK、缓存和项目。对于仍使用旧启动器的安装，卸载脚本只使用启动器记录的 Python 调用 pip。
 
 也可以直接从源码安装：
 
@@ -147,7 +143,7 @@ v0.5.5             2026-08-02   yes      no
 - `INSTALLED`：是否已经安装到本机
 - `ACTIVE`：星号表示当前使用的版本
 
-只查看本机已经安装的 SDK（不访问网络）：
+只查看本机已经安装的 SDK：
 
 ```powershell
 enm sdk installed
@@ -202,13 +198,13 @@ enm sdk install v0.6.7 --source https://mirror.example/eui
 enm init demo --version v0.6.7 --sdk-source https://mirror.example/eui
 enm sdk install --project demo
 
-# 忽略项目镜像，从官方源重新下载，不改项目文件
+# 忽略项目配置的镜像，从官方源重新下载
 enm sdk install --project demo --source github --force
 ```
 
-镜像按 `<源地址>/<版本标签>/<官方文件名>` 提供原始压缩包，例如 `https://mirror.example/eui/v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip`。地址不能包含账号、密码、查询参数或片段。
+镜像按 `<源地址>/<版本标签>/<官方文件名>` 提供原始压缩包，例如 `https://mirror.example/eui/v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip`。
 
-`--source` 优先于项目的 `eui.source`。只改源不会替换已安装的同版本 SDK，重新下载需加 `--force`。项目的 `doctor fix --project` 和生成的 GitHub Actions 也按清单安装。版本列表、`latest` 查询和旧版兼容源码仍使用 GitHub。
+`--source` 优先于项目的 `eui.source`。只改源不会替换已安装的同版本 SDK，需要重新下载时请加 `--force`。
 
 默认从 GitHub Releases API 读取官方文件名和 SHA-256。若镜像所在网络不能访问该 API，可在 `eui` 下按平台锁定摘要。下面是 v0.6.7 的 Windows x64 示例。
 
@@ -243,11 +239,11 @@ my-app/build/default/Release/My_App.exe
 
 克隆已有项目或更新 `eui.version` 后，在项目目录运行 `enm sdk install --project .`，再运行 `enm configure` 和 `enm build`。已安装的版本会直接复用。
 
-ENM 会按 SDK 的实际内容选择接入方式。提供 `eui_neo_configure_app()` 的新版 SDK 直接使用上游统一入口；只导出 `eui::neo` 的旧版 SDK 会自动下载并缓存同标签的上游源码，用其中匹配的 GLFW/SDL2 入口补齐构建。首次配置旧 SDK 需要联网，之后可以使用缓存离线构建；判断依据不是写死的版本号。
+ENM 会按 SDK 的实际内容选择接入方式。提供 `eui_neo_configure_app()` 的新版 SDK 直接使用上游统一入口；只导出 `eui::neo` 的旧版 SDK 会自动下载并缓存同标签的上游源码，用其中匹配的 GLFW/SDL2 入口补齐构建。首次配置旧 SDK 需要联网，之后可以使用缓存离线构建。
 
 `enm configure` 从 `enm-project.json` 生成构建目录中的 `enm-config.cmake`。修改目标、项目版本、SDK 或工具链后请重新配置。应用窗口标题和页面 ID 的初始值写入 `src/app.cpp`，后续可单独修改。
 
-`enm-project.json` 示例（schema 3）：
+`enm-project.json` 示例：
 
 ```json
 {
@@ -275,12 +271,11 @@ ENM 会按 SDK 的实际内容选择接入方式。提供 `eui_neo_configure_app
 
 字段说明：
 
-- `schema`：新项目使用 `3`。仍支持 `1` 和 `2`。旧项目要保存安装源或摘要时，将 `schema` 改为 `3`，其余字段可保留。
 - `name`：应用名称。
 - `version`：项目自身的版本号。
 - `target`：CMake 目标名，通常由 `enm init` 根据 `name` 自动生成。
 - `eui.version`：项目固定使用的 EUI-NEO SDK 版本。
-- `eui.source`：可选，默认 `github`，也可填 HTTPS 镜像根地址。
+- `eui.source`：可选，默认为 `github`，也可填写 HTTPS 镜像根地址来使用镜像源。
 - `eui.sha256`：可选，按平台填写 64 位十六进制 SDK 归档摘要。详见[更换 SDK 安装源](#更换-sdk-安装源)。
 - `eui.requires` 可选，默认 `{}`。可声明 `window_backend`（`glfw` / `sdl2`）、`render_backend`（`opengl` / `vulkan`）、`markdown` 和 `modules`（布尔值）。ENM 核对预编译 SDK 导出的值。未声明的能力不限制，要求的能力缺失或无法确认时会报错。此配置不会重新编译 SDK。
 - `build_dir` 指向项目内的构建目录，不能放在 `dist/` 下。构建、测试、部署和打包均使用该目录。
@@ -309,7 +304,7 @@ enm deploy
 enm package --format zip
 ```
 
-- `test`：单独构建测试程序，再通过 CTest 运行登记的测试；普通 `build` 不构建测试
+- `test`：单独构建测试程序，再通过 CTest 运行登记的测试
 - `deploy`：把程序、资源和需要随程序提供的文件整理到 `dist/`
 - `package` 从构建结果独立打包，保留已有部署目录，附带 `.sha256`、应用及 SDK 版本信息和可用的上游许可证。需要额外资源时，请在 CMake 构建后将资源复制到可执行文件旁的 `assets/`。
 
@@ -321,7 +316,7 @@ enm package --format zip
 enm doctor
 ```
 
-`enm doctor` 检查已激活的 SDK。加上 `--project <目录>` 后，ENM 按项目清单检查 SDK 版本、摘要、功能要求和编译器约束。
+`enm doctor` 检查已激活的 SDK。加上 `--project <目录>` 后，ENM 会按项目清单检查 SDK 版本、摘要、功能要求和编译器约束。
 
 - `doctor`、`doctor --deep` 和 `configure` 使用相同的编译器选择规则。Windows 默认使用 VS 2022 和 MSVC，锁定 GCC 或 Clang 时需要 Ninja。ENM 会检查所选编译器的最低版本并编译 C++17 程序，使用 MSVC 时还会检查 SDK 的 ABI 兼容性。
 - CMake 最低版本取项目、SDK 和生成器要求的最高值。VS 2022 需要 CMake 3.21 及以上。ENM 使用 `ctest --test-dir`，因此需要 CTest 3.20 及以上。自 [EUI-NEO v0.5.9](https://github.com/sudoevolve/EUI-NEO/releases/tag/v0.5.9) 起不再检查 Xmake。
@@ -358,23 +353,22 @@ enm build
 
 ## 🤖 GitHub Actions
 
-在应用仓库根目录执行以下命令，生成 `.github/workflows/build.yml`。把工作流、`enm-project.json`、CMake 文件、源码和测试一起提交。
+在应用仓库根目录执行以下命令以生成并提交 `.github/workflows/build.yml`。
 
 ```powershell
-enm ci init github --platform all --install-spec "git+https://github.com/MRoldL001/ENM.git@main"
+enm ci init github --platform all --install-spec "git+[你的 GitHub 仓库地址].git@[分支名或版本标签]"
 ```
 
 也可以在创建项目时生成工作流。
 
 ```powershell
-enm init "My App" --path my-app --ci github --install-spec "git+https://github.com/MRoldL001/ENM.git@main"
+enm init "My App" --path my-app --ci github --install-spec "git+[你的 GitHub 仓库地址].git@[分支名或版本标签]"
 ```
 
-- 安装源必须能被运行器读取，并包含 ENM 0.4.0 或更高版本。示例跟随主分支。正式构建建议将 `main` 换成已发布的版本标签或完整提交 SHA。不要在地址里写令牌。
-- 默认只构建生成工作流时的系统。`--platform all` 分别构建 Windows x64、Linux x64 和 macOS arm64。若项目锁定 MSVC，请使用 `--platform windows`。其他平台也需要上游提供匹配的 SDK 和可用的编译器。
-- 推送、拉取请求和手动触发都会运行。CI 从当前提交的清单安装 SDK，再配置、构建、测试和打包。更改 `eui.version` 后无需重生成工作流。
-- 在 Actions 运行页面下载各系统的产物。Windows 使用 ZIP，Linux 和 macOS 使用 tar.gz 保留可执行权限，均附 SHA-256。流程不会创建 Release，也不启动图形窗口。
-- 应用位于子目录时，需要将工作流放到仓库根目录并调整工作目录和上传路径。
+- 安装源必须能被运行器读取，并包含 ENM 0.4.0 或更高版本。
+- 默认只构建生成工作流时的系统。使用参数 `--platform all` 以分别构建 Windows x64、Linux x64 和 macOS arm64。若项目锁定 MSVC，请使用 `--platform windows`。所有平台也需要上游提供匹配的 SDK 和可用的编译器后才能正常生成。
+- 默认状态下生成的工作流在推送、拉取请求和手动触发下都会触发。CI 会从当前提交的清单安装 SDK，再配置、构建、测试和打包。更改 `eui.version` 后无需重新生成工作流。
+- 应用位于子目录时，需要将工作流放到仓库根目录并调整工作目录和上传路径，否则无法正常工作。
 
 ## 🔧 命令列表
 
@@ -407,7 +401,7 @@ enm init "My App" --path my-app --ci github --install-spec "git+https://github.c
 | `list [VERSION]`               | 从 GitHub Releases 查看版本列表；可指定单个版本                                               |
 | `list --include-prerelease`    | 包含预发布版本                                                                                |
 | `list --json`                  | 以 JSON 格式输出                                                                              |
-| `installed`                    | 查看本机已安装的 SDK，不访问网络                                                              |
+| `installed`                    | 查看本机已安装的 SDK                                                              |
 | `installed --json`             | 输出本机 SDK 的版本、平台、路径、安装源和 SHA-256                                             |
 | `install [VERSION]`            | 下载、校验并安装 SDK；省略版本时默认 `latest`；若已有激活版本则保持原激活，首次安装时自动激活 |
 | `install --project <路径>`     | 安装项目锁定的 SDK，不能同时指定版本                                                          |
@@ -443,7 +437,7 @@ enm init "My App" --path my-app --ci github --install-spec "git+https://github.c
 
 ### `enm lock-compiler` — 锁定编译器
 
-检测当前可用编译器，只列出满足 EUI-NEO 最低版本要求（MSVC ≥19.29、GCC ≥12、Clang ≥14）的选项，将选中的编译器家族和版本写入 `enm-project.json` 的 `toolchain` 字段。检测到多个编译器时会提示选择。
+检测当前可用编译器，只列出满足 EUI-NEO 最低版本要求（MSVC ≥19.29、GCC ≥12、Clang ≥14）的选项，将选中的编译器家族和版本写入 `enm-project.json` 的 `toolchain` 字段。
 
 ### `enm deploy` — 整理运行文件
 
@@ -497,10 +491,9 @@ python -m unittest discover -s tests -v
 ## ⚠️ 当前状态
 
 - ENM 仍处于实验阶段。版本历史及升级说明见[更新日志](CHANGELOG.md)。
-- 主要在 Windows x64 上进行了实际验证
-- Linux 与 macOS 支持尚未经过同等程度的测试
-- `enm doctor fix` 可尝试一键安装部分依赖（CMake、Ninja、项目指定的 EUI-NEO SDK、Linux 系统库等），但编译器、Visual Studio、Vulkan SDK 等仍可能需要手动安装；加 `--yes` 自动确认必需依赖
-- 不会为发布包签名，也不会制作 MSI 等系统安装包
+- 主要在 Windows x64 上进行了实际验证，Linux 与 macOS 支持尚未经过同等程度的测试
+- `enm doctor fix` 可尝试一键安装部分依赖（CMake、Ninja、项目指定的 EUI-NEO SDK、Linux 系统库等），但编译器、Visual Studio、Vulkan SDK 等仍可能需要手动安装。
+- 该工具不会为发布包签名，也不会制作 MSI 等系统安装包
 - 上游预编译 SDK 仍可能与本机编译器不兼容，ENM 会尽量提前提示
 
 ## 📄 非官方声明
