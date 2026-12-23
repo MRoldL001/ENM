@@ -44,7 +44,7 @@ class InstalledSdk:
     arch: str
     path: Path
     asset: str
-    sha256: str
+    sha256: str | None
 
     @property
     def key(self) -> str:
@@ -122,9 +122,10 @@ class StateStore:
         try:
             if source == "github":
                 download_asset(asset, archive)
+                sha256 = verify_digest(archive, asset.digest, allow_unverified=allow_unverified)
             else:
                 download_mirror_asset(asset, archive, source, release.tag)
-            sha256 = verify_digest(archive, asset.digest, allow_unverified=allow_unverified)
+                sha256 = None
             extract_archive(archive, staging)
             configs = list(staging.rglob("EuiNeoConfig.cmake"))
             if not configs:

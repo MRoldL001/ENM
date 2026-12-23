@@ -38,8 +38,7 @@ class CliTests(unittest.TestCase):
                 client.return_value.get_release.assert_called_once_with("v0.6.7", include_prerelease=False)
                 self.assertEqual(main(args + ["v0.5.6"]), 2)
 
-    def test_pinned_mirror_install_verifies_archive_and_cached_digest(self):
-        import hashlib
+    def test_mirror_install_skips_api_and_digest(self):
         import zipfile
         from unittest import mock
         from enm.cli import main
@@ -48,36 +47,32 @@ class CliTests(unittest.TestCase):
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("lib/EuiNeoConfig.cmake", "config")
         payload = buffer.getvalue()
-        digest = hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "app"
             home = Path(directory) / "home"
             cli = ["--home", str(home)]
-            source = "https://mirror.example/sdk/"
+            source = "http://mirror.example/https://github.com/"
             self.assertEqual(main(cli + ["init", "app", "--path", str(root), "--version", "v0.6.7",
                                          "--sdk-source", source]), 0)
             path = root / "enm-project.json"
             manifest = json.loads(path.read_text())
-            manifest["eui"]["sha256"] = {"windows-x64": digest}
+            self.assertEqual(manifest["eui"]["source"], source)
+            manifest["eui"]["sha256"] = {"windows-x64": "0" * 64}  # Ignored legacy field
             path.write_text(json.dumps(manifest))
             args = cli + ["sdk", "install", "--project", str(root)]
             with mock.patch("enm.cli.normalize_platform", return_value="windows"), \
                     mock.patch("enm.cli.normalize_arch", return_value="x64"), \
-                    mock.patch("urllib.request.urlopen", side_effect=[io.BytesIO(payload), io.BytesIO(b"bad")]) as get:
+                    mock.patch("urllib.request.urlopen", side_effect=lambda *a, **kw: io.BytesIO(payload)) as get:
                 self.assertEqual(main(args), 0)
                 request = get.call_args.args[0]
-                self.assertEqual(request.full_url, source + "v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip")
+                self.assertEqual(request.full_url, source + "sudoevolve/EUI-NEO/releases/download/v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip")
                 self.assertFalse(request.has_header("Authorization"))
                 self.assertEqual(main(args), 0)
                 self.assertEqual(get.call_count, 1)
-                self.assertEqual(main(args + ["--force", "--source", "github"]), 2)
-                self.assertTrue(get.call_args.args[0].full_url.startswith("https://github.com/"))
-                self.assertEqual(StateStore(home).active("windows", "x64").sha256, digest)
-                manifest["eui"]["sha256"]["windows-x64"] = "0" * 64
-                path.write_text(json.dumps(manifest))
-                self.assertEqual(main(args), 2)
-                self.assertEqual(main(args + ["--allow-unverified"]), 2)
-                self.assertEqual(get.call_count, 2)
+                self.assertIsNone(StateStore(home).active("windows", "x64").sha256)
+                base = "https://example.org/custom/repo/releases/download"
+                self.assertEqual(main(args + ["--force", "--source", base]), 0)
+                self.assertEqual(get.call_args.args[0].full_url, base + "/v0.6.7/EUI-NEO-v0.6.7-windows-x64-sdk.zip")
 
     def test_lock_compiler_writes_toolchain_to_manifest(self):
         from unittest import mock
@@ -206,7 +201,8 @@ class CliTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(args.func(args), 0)
             row, = json.loads(output.getvalue())
-            self.assertEqual((row["platform"], row["source"], row["sha256"]), (key, "github", "abc"))
+            self.assertEqual((row["platform"], row["source"]), (key, "github"))
+            self.assertNotIn("sha256", row)
 
 
 if __name__ == "__main__":

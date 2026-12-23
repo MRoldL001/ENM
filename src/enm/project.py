@@ -13,7 +13,6 @@ from typing import Any
 
 from .github import (
     Asset, ReleaseError, download_asset, extract_archive, normalize_arch, normalize_platform,
-    validate_sdk_source,
 )
 from .msvc import check_sdk_abi
 from .state import InstalledSdk, StateStore
@@ -164,17 +163,11 @@ def _validate_manifest(manifest: Any, root: Path) -> None:
         r"v\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?", eui["version"]
     ):
         raise ReleaseError(f"invalid eui.version in {MANIFEST}, expected a tag such as v0.6.7")
-    if manifest["schema"] < 3 and ("source" in eui or "sha256" in eui):
-        raise ReleaseError("eui.source and eui.sha256 require schema 3")
-    validate_sdk_source(eui.get("source", "github"))
-    pins = eui.get("sha256", {})
-    if not isinstance(pins, dict):
-        raise ReleaseError("eui.sha256 must map platform-arch to SHA-256 digests")
-    for key, digest in pins.items():
-        if not re.fullmatch(r"(windows|linux|macos)-(x64|arm64)", key):
-            raise ReleaseError(f"invalid eui.sha256 platform: {key}")
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-            raise ReleaseError(f"invalid eui.sha256.{key}: expected 64 hexadecimal digits")
+    if "source" in eui:
+        if manifest["schema"] < 3:
+            raise ReleaseError("eui.source requires schema 3")
+        if not isinstance(eui["source"], str) or not eui["source"].strip():
+            raise ReleaseError("eui.source must be a nonempty string")
     requires = eui.get("requires", {})
     if not isinstance(requires, dict):
         raise ReleaseError(f"invalid eui.requires in {MANIFEST}")
@@ -220,17 +213,7 @@ def sdk_options(sdk: InstalledSdk, content: str | None = None) -> dict[str, Any]
     return options
 
 
-def check_sdk_digest(eui: dict[str, Any], sdk: InstalledSdk) -> None:
-    expected = eui.get("sha256", {}).get(sdk.key)
-    if expected and expected.lower() != sdk.sha256.lower():
-        raise ReleaseError(
-            f"installed SDK {sdk.version} does not match eui.sha256.{sdk.key}. "
-            "Check the project digest before reinstalling with 'enm sdk install --project . --force'."
-        )
-
-
 def check_requirements(manifest: dict[str, Any], sdk: InstalledSdk, options: dict | None = None) -> None:
-    check_sdk_digest(manifest["eui"], sdk)
     requires = manifest["eui"].get("requires", {})
     if requires:
         actual = options if options is not None else sdk_options(sdk)

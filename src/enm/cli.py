@@ -13,12 +13,11 @@ from . import __version__
 from .doctor import Check, checks_as_dict, fix_missing_dependencies, run_doctor
 from .github import (
     ReleaseClient, ReleaseError, normalize_arch, normalize_platform, normalize_tag,
-    pinned_sdk_release, validate_sdk_source,
+    mirror_sdk_release,
 )
 from .package import deploy, package_stage
 from .project import (
     build,
-    check_sdk_digest,
     configure,
     create_project,
     find_project,
@@ -247,7 +246,6 @@ def cmd_sdk_installed(args: argparse.Namespace) -> int:
             "path": details[key]["path"],
             "platform": key,
             "source": details[key].get("source", "github"),
-            "sha256": details[key]["sha256"],
         }
         for version, details in sorted(state["installed"].items(), reverse=True)
         if key in details
@@ -275,22 +273,19 @@ def cmd_sdk_install(args: argparse.Namespace) -> int:
         eui = load_manifest(_project(args))["eui"]
         version = eui["version"]
     source = args.source if args.source is not None else eui.get("source", "github")
-    validate_sdk_source(source)
-    pin = eui.get("sha256", {}).get(f"{platform_name}-{arch}")
-    if args.allow_unverified and (source != "github" or pin):
-        raise ReleaseError("--allow-unverified cannot be used with mirrors or a project SHA-256 pin")
+    if not source.strip():
+        raise ReleaseError("empty SDK source")
     if args.project and not args.force:
         try:
             existing = store.get_installed(version, platform_name, arch)
         except ReleaseError:
             pass
         else:
-            check_sdk_digest(eui, existing)
             print(f"already installed {version} at {existing.path}")
             return 0
     with Spinner("Downloading and installing EUI-NEO SDK"):
-        if pin:
-            release = pinned_sdk_release(version, platform_name, arch, pin)
+        if source != "github" and version != "latest":
+            release = mirror_sdk_release(version, platform_name, arch)
             if release.prerelease and not args.include_prerelease:
                 raise ReleaseError(f"{version} is a prerelease; pass --include-prerelease to use it")
         else:
@@ -454,7 +449,7 @@ def parser() -> argparse.ArgumentParser:
     install = sdk_commands.add_parser("install", help="download and verify a release SDK")
     install.add_argument("version", nargs="?")
     install.add_argument("--project", help="install the SDK pinned by this project if missing")
-    install.add_argument("--source", help="override SDK source for this install: github or HTTPS mirror base URL")
+    install.add_argument("--source", help="override SDK source for this install: github or GitHub mirror base URL")
     install.add_argument("--include-prerelease", action="store_true")
     install.add_argument("--force", action="store_true")
     install.add_argument("--allow-unverified", action="store_true")
@@ -473,7 +468,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("name")
     init.add_argument("--path")
     init.add_argument("--version", help="EUI release tag; defaults to active or latest")
-    init.add_argument("--sdk-source", default="github", help="save github or an HTTPS mirror base URL in eui.source")
+    init.add_argument("--sdk-source", default="github", help="save github or a GitHub mirror base URL in eui.source")
     init.add_argument("--force", action="store_true")
     init.add_argument("--ci", choices=("github",), help="also initialize a CI provider")
     init.add_argument("--install-spec", help="pip source for ENM; required with --ci")

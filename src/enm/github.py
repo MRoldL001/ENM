@@ -45,26 +45,15 @@ class Release:
     page_url: str
 
 
-def validate_sdk_source(source: str) -> None:
-    if source == "github":
-        return
-    if isinstance(source, str) and not re.search(r"[\s\x00-\x1f\\?#{}]", source):
-        try:
-            parsed = urlparse(source)
-            if (parsed.scheme == "https" and parsed.hostname and parsed.username is None
-                    and not parsed.params and parsed.port != 0):
-                return
-        except ValueError:
-            pass
-    raise ReleaseError("SDK source must be 'github' or an HTTPS base URL without credentials, query or fragment")
-
-
-def pinned_sdk_release(version: str, platform_name: str, arch: str, sha256: str) -> Release:
-    """Resolve a known artifact without contacting the GitHub Releases API."""
+def mirror_sdk_release(version: str, platform_name: str, arch: str) -> Release:
+    """Build the standard SDK filename without querying GitHub."""
+    version = normalize_tag(version)
+    if not re.fullmatch(r"v\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.-]+)?", version):
+        raise ReleaseError(f"invalid SDK version: {version}")
     extension = "zip" if platform_name == "windows" else "tar.gz"
     name = f"EUI-NEO-{version}-{platform_name}-{arch}-sdk.{extension}"
     releases = f"https://github.com/{REPOSITORY}/releases"
-    asset = Asset(name, f"{releases}/download/{version}/{name}", 0, f"sha256:{sha256}")
+    asset = Asset(name, f"{releases}/download/{version}/{name}", 0, None)
     return Release(version, version, "", "-" in version, (asset,), f"{releases}/tag/{version}")
 
 
@@ -200,22 +189,21 @@ def download_asset(asset: Asset, destination: Path) -> None:
 
 
 def download_mirror_asset(asset: Asset, destination: Path, source: str, version: str) -> None:
-    validate_sdk_source(source)
-    if not asset.digest or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", asset.digest):
-        raise ReleaseError("mirror downloads require a SHA-256 digest from GitHub or eui.sha256")
-    url = f"{source.rstrip('/')}/{quote(version, safe='')}/{quote(asset.name, safe='')}"
+    base = source.rstrip("/")
+    if not base.endswith("/releases/download"):
+        base += f"/{REPOSITORY}/releases/download"
+    url = f"{base}/{quote(version, safe='')}/{quote(asset.name, safe='')}"
     _download(asset.name, url, destination)
 
 
 def _download(name: str, url: str, destination: Path) -> None:
-    request = urllib.request.Request(
-        url,
-        headers={"Accept": "application/octet-stream", "User-Agent": USER_AGENT},
-    )
     try:
+        request = urllib.request.Request(
+            url, headers={"Accept": "application/octet-stream", "User-Agent": USER_AGENT}
+        )
         with urllib.request.urlopen(request, timeout=60) as response, destination.open("wb") as out:
             shutil.copyfileobj(response, out)
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (ValueError, OSError) as exc:
         raise ReleaseError(f"failed to download {name}: {exc}") from exc
 
 

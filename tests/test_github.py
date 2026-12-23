@@ -13,7 +13,6 @@ from enm.github import (
     Release,
     ReleaseClient,
     ReleaseError,
-    download_mirror_asset,
     extract_archive,
     normalize_arch,
     normalize_platform,
@@ -73,14 +72,6 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(verify_digest(path, f"sha256:{digest}"), digest)
             with self.assertRaises(ReleaseError):
                 verify_digest(path, "sha256:" + "0" * 64)
-
-    def test_mirror_rejects_missing_digest_before_download(self):
-        from unittest import mock
-        asset = Asset("sdk.tar.gz", "https://github.com/example/sdk.tar.gz", 1, None)
-        with mock.patch("urllib.request.urlopen") as get:
-            with self.assertRaisesRegex(ReleaseError, "SHA-256"):
-                download_mirror_asset(asset, Path("unused"), "https://mirror.example", "v0.6.7")
-            get.assert_not_called()
 
     def test_zip_path_traversal_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

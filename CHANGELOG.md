@@ -1,5 +1,13 @@
 # ENM 更新日志
 
+## 0.4.2
+
+- vibe coding 了镜像源切换功能后发现被过度设计了，审查机制过于严格，现在它被修改成了直接替换 `https://github.com` 为配置的镜像地址
+
+  - 以及移除了 enm-project.json 与 `enm sdk installed --json`  中的 sha256 信息
+
+- 移除了骸音シーエ
+
 ## 0.4.1
 
 - 修复了安装器偶现 403 限流导致无法获取 GitHub Release 安装源的问题
